@@ -28,4 +28,3 @@
  ((expr "+" @strikethrough.start) (expr "+" @strikethrough.end))
  (expr "+" @strikethrough.start "+" @strikethrough.end)
 ])
-

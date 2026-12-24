@@ -1,4 +1,5 @@
 {
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/grammar.schema.json",
   "name": "org",
   "rules": {
     "document": {
@@ -4927,6 +4928,6 @@
     "_directive_list",
     "_body_contents"
   ],
-  "supertypes": []
+  "supertypes": [],
+  "reserved": {}
 }
-

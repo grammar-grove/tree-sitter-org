@@ -1,0 +1,28 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "org",
+      "camelcase": "Org",
+      "title": "Org",
+      "scope": "source.org",
+      "file-types": ["org"],
+      "injection-regex": "^org$",
+      "highlights": "queries/highlights.scm",
+      "tags": "queries/tags.scm"
+    }
+  ],
+  "metadata": {
+    "version": "1.4.0",
+    "license": "MIT",
+    "description": "Org grammar for tree-sitter",
+    "authors": [
+      {
+        "name": "Emilia Simmons"
+      }
+    ],
+    "links": {
+      "repository": "https://github.com/grammar-grove/tree-sitter-org"
+    }
+  }
+}

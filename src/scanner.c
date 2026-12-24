@@ -1,38 +1,15 @@
-#include <assert.h>
-#include <stdio.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <tree_sitter/parser.h>
 #include <wctype.h>
 
-#define MAX(a, b) ((a) > (b) ? (a) : (b))
+// The open lists and headlines must fit the serialization buffer: 2 bytes of counts, 3 per list and 2 per headline.
+// Nesting deeper than these limits is a parse error.
+#define MAX_LISTS 200
+#define MAX_SECTIONS 200
 
-#define VEC_RESIZE(vec, _cap)                                                  \
-    {                                                                          \
-        void *tmp = realloc((vec)->data, (_cap) * sizeof((vec)->data[0]));     \
-        assert(tmp != NULL);                                                   \
-        (vec)->data = tmp;                                                     \
-        (vec)->cap = (_cap);                                                   \
-    }
-
-#define VEC_PUSH(vec, el)                                                      \
-    {                                                                          \
-        if ((vec)->cap == (vec)->len) {                                        \
-            VEC_RESIZE((vec), MAX(16, (vec)->len * 2));                        \
-        }                                                                      \
-        (vec)->data[(vec)->len++] = (el);                                      \
-    }
-
-#define VEC_POP(vec) (vec)->len--;
-
-#define VEC_BACK(vec) ((vec)->data[(vec)->len - 1])
-
-#define VEC_FREE(vec)                                                          \
-    {                                                                          \
-        if ((vec)->data != NULL)                                               \
-            free((vec)->data);                                                 \
-    }
-
-#define VEC_CLEAR(vec)                                                         \
-    { (vec)->len = 0; }
+_Static_assert(2 + 3 * MAX_LISTS + 2 * MAX_SECTIONS <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE,
+               "scanner state must fit the serialization buffer");
 
 enum TokenType {
     LISTSTART,
@@ -57,82 +34,82 @@ typedef enum {
     NUMPAREN,
 } Bullet;
 
+// Entry 0 of each stack is a sentinel that is never popped.
 typedef struct {
-    uint32_t len;
-    uint32_t cap;
-    int16_t *data;
-} stack;
-
-typedef struct {
-    stack *indent_length_stack;
-    stack *bullet_stack;
-    stack *section_stack;
+    uint32_t list_count;
+    uint32_t section_count;
+    int16_t indents[MAX_LISTS + 1];
+    uint8_t bullets[MAX_LISTS + 1];
+    int16_t stars[MAX_SECTIONS + 1];
 } Scanner;
 
 static inline void advance(TSLexer *lexer) { lexer->advance(lexer, false); }
 
 static inline void skip(TSLexer *lexer) { lexer->advance(lexer, true); }
 
-static unsigned serialize(Scanner *scanner, char *buffer) {
-    size_t size = 0;
+static void write_int16(char *buffer, unsigned *size, int16_t value) {
+    buffer[(*size)++] = (char)((uint16_t)value & 0xff);
+    buffer[(*size)++] = (char)((uint16_t)value >> 8);
+}
 
-    size_t indent_count = scanner->indent_length_stack->len - 1;
-    if (indent_count > UINT8_MAX)
-        indent_count = UINT8_MAX;
-    buffer[size++] = (char)indent_count;
+static int16_t read_int16(const char *buffer, unsigned *size) {
+    uint16_t low = (uint8_t)buffer[(*size)++];
+    uint16_t high = (uint8_t)buffer[(*size)++];
+    return (int16_t)(low | (high << 8));
+}
 
-    uint32_t iter = 1;
-    for (; iter < scanner->indent_length_stack->len &&
-           size < TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
-         ++iter) {
-        buffer[size++] = (char)scanner->indent_length_stack->data[iter];
+static unsigned serialize(const Scanner *scanner, char *buffer) {
+    unsigned size = 0;
+    buffer[size++] = (char)scanner->list_count;
+    buffer[size++] = (char)scanner->section_count;
+    for (uint32_t i = 1; i <= scanner->list_count; i++) {
+        write_int16(buffer, &size, scanner->indents[i]);
+        buffer[size++] = (char)scanner->bullets[i];
     }
-
-    iter = 1;
-    for (; iter < scanner->bullet_stack->len &&
-           size < TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
-         ++iter) {
-        buffer[size++] = (char)scanner->bullet_stack->data[iter];
+    for (uint32_t i = 1; i <= scanner->section_count; i++) {
+        write_int16(buffer, &size, scanner->stars[i]);
     }
-
-    iter = 1;
-    for (; iter < scanner->section_stack->len &&
-           size < TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
-         ++iter) {
-        buffer[size++] = (char)scanner->section_stack->data[iter];
-    }
-
     return size;
 }
 
 static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
-    VEC_CLEAR(scanner->section_stack);
-    VEC_PUSH(scanner->section_stack, 0);
-    VEC_CLEAR(scanner->indent_length_stack);
-    VEC_PUSH(scanner->indent_length_stack, -1);
-    VEC_CLEAR(scanner->bullet_stack);
-    VEC_PUSH(scanner->bullet_stack, NOTABULLET);
-
-    if (length == 0)
+    scanner->list_count = 0;
+    scanner->section_count = 0;
+    scanner->indents[0] = -1;
+    scanner->bullets[0] = NOTABULLET;
+    scanner->stars[0] = 0;
+    if (length < 2) {
         return;
+    }
 
-    size_t size = 0;
-
-    size_t indent_count = (uint8_t)buffer[size++];
-
-    for (; size <= indent_count; size++)
-        VEC_PUSH(scanner->indent_length_stack, (unsigned)buffer[size]);
-    for (; size <= 2 * indent_count; size++)
-        VEC_PUSH(scanner->bullet_stack, (unsigned)buffer[size]);
-    for (; size < length; size++)
-        VEC_PUSH(scanner->section_stack, (unsigned)buffer[size]);
+    unsigned size = 0;
+    uint32_t list_count = (uint8_t)buffer[size++];
+    uint32_t section_count = (uint8_t)buffer[size++];
+    if (list_count > MAX_LISTS || section_count > MAX_SECTIONS || 2 + 3 * list_count + 2 * section_count != length) {
+        return;
+    }
+    scanner->list_count = list_count;
+    scanner->section_count = section_count;
+    for (uint32_t i = 1; i <= list_count; i++) {
+        scanner->indents[i] = read_int16(buffer, &size);
+        scanner->bullets[i] = (uint8_t)buffer[size++];
+    }
+    for (uint32_t i = 1; i <= section_count; i++) {
+        scanner->stars[i] = read_int16(buffer, &size);
+    }
 }
 
 static bool dedent(Scanner *scanner, TSLexer *lexer) {
-    VEC_POP(scanner->indent_length_stack);
-    VEC_POP(scanner->bullet_stack);
+    if (scanner->list_count == 0) {
+        return false;
+    }
+    scanner->list_count--;
     lexer->result_symbol = LISTEND;
     return true;
+}
+
+static int16_t widen(int16_t length, int16_t width) {
+    return length > INT16_MAX - width ? INT16_MAX : (int16_t)(length + width);
 }
 
 static bool in_error_recovery(const bool *valid_symbols) {
@@ -203,10 +180,10 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     lexer->mark_end(lexer);
     for (;;) {
         if (lexer->lookahead == ' ') {
-            indent_length++;
+            indent_length = widen(indent_length, 1);
         } else if (lexer->lookahead == '\t') {
-            indent_length += 8;
-        } else if (lexer->lookahead == '\0') {
+            indent_length = widen(indent_length, 8);
+        } else if (lexer->eof(lexer)) {
             if (valid_symbols[LISTEND]) {
                 lexer->result_symbol = LISTEND;
             } else if (valid_symbols[SECTIONEND]) {
@@ -232,10 +209,10 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     if (valid_symbols[LISTEND] || valid_symbols[LISTITEMEND]) {
         for (;;) {
             if (lexer->lookahead == ' ') {
-                indent_length++;
+                indent_length = widen(indent_length, 1);
             } else if (lexer->lookahead == '\t') {
-                indent_length += 8;
-            } else if (lexer->lookahead == '\0') {
+                indent_length = widen(indent_length, 8);
+            } else if (lexer->eof(lexer)) {
                 return dedent(scanner, lexer);
             } else if (lexer->lookahead == '\n') {
                 if (++newlines > 1)
@@ -247,11 +224,11 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
             skip(lexer);
         }
 
-        if (indent_length < VEC_BACK(scanner->indent_length_stack)) {
+        if (indent_length < scanner->indents[scanner->list_count]) {
             return dedent(scanner, lexer);
         }
-        if (indent_length == VEC_BACK(scanner->indent_length_stack)) {
-            if ((int16_t)getbullet(lexer) == VEC_BACK(scanner->bullet_stack)) {
+        if (indent_length == scanner->indents[scanner->list_count]) {
+            if (getbullet(lexer) == scanner->bullets[scanner->list_count]) {
                 lexer->result_symbol = LISTITEMEND;
                 return true;
             }
@@ -265,18 +242,18 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         int16_t stars = 1;
         skip(lexer);
         while (lexer->lookahead == '*') {
-            stars++;
+            stars = widen(stars, 1);
             skip(lexer);
         }
 
         if (valid_symbols[SECTIONEND] && iswspace(lexer->lookahead) &&
-            stars > 0 && stars <= VEC_BACK(scanner->section_stack)) {
-            VEC_POP(scanner->section_stack);
+            stars <= scanner->stars[scanner->section_count]) {
+            scanner->section_count--;
             lexer->result_symbol = SECTIONEND;
             return true;
         }
-        if (valid_symbols[HLSTARS] && iswspace(lexer->lookahead)) {
-            VEC_PUSH(scanner->section_stack, stars);
+        if (valid_symbols[HLSTARS] && iswspace(lexer->lookahead) && scanner->section_count < MAX_SECTIONS) {
+            scanner->stars[++scanner->section_count] = stars;
             lexer->result_symbol = HLSTARS;
             return true;
         }
@@ -288,16 +265,17 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         Bullet bullet = getbullet(lexer);
 
         if (valid_symbols[BULLET] &&
-            bullet == (uint8_t)VEC_BACK(scanner->bullet_stack) &&
-            indent_length == VEC_BACK(scanner->indent_length_stack)) {
+            bullet == scanner->bullets[scanner->list_count] &&
+            indent_length == scanner->indents[scanner->list_count]) {
             lexer->mark_end(lexer);
             lexer->result_symbol = BULLET;
             return true;
         }
-        if (valid_symbols[LISTSTART] && bullet != NOTABULLET &&
-            indent_length > VEC_BACK(scanner->indent_length_stack)) {
-            VEC_PUSH(scanner->indent_length_stack, indent_length);
-            VEC_PUSH(scanner->bullet_stack, bullet);
+        if (valid_symbols[LISTSTART] && bullet != NOTABULLET && scanner->list_count < MAX_LISTS &&
+            indent_length > scanner->indents[scanner->list_count]) {
+            scanner->list_count++;
+            scanner->indents[scanner->list_count] = indent_length;
+            scanner->bullets[scanner->list_count] = (uint8_t)bullet;
             lexer->result_symbol = LISTSTART;
             return true;
         }
@@ -306,41 +284,28 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     return false; // default
 }
 
-void *tree_sitter_org_external_scanner_create() {
+void *tree_sitter_org_external_scanner_create(void) {
     Scanner *scanner = (Scanner *)calloc(1, sizeof(Scanner));
-    scanner->indent_length_stack = (stack *)calloc(1, sizeof(stack));
-    scanner->bullet_stack = (stack *)calloc(1, sizeof(stack));
-    scanner->section_stack = (stack *)calloc(1, sizeof(stack));
-    deserialize(scanner, NULL, 0);
+    if (scanner != NULL) {
+        deserialize(scanner, NULL, 0);
+    }
     return scanner;
 }
 
-bool tree_sitter_org_external_scanner_scan(void *payload, TSLexer *lexer,
-                                           const bool *valid_symbols) {
-    Scanner *scanner = (Scanner *)payload;
-    return scan(scanner, lexer, valid_symbols);
+bool tree_sitter_org_external_scanner_scan(void *payload, TSLexer *lexer, const bool *valid_symbols) {
+    return payload != NULL && scan((Scanner *)payload, lexer, valid_symbols);
 }
 
-unsigned tree_sitter_org_external_scanner_serialize(void *payload,
-                                                    char *buffer) {
-    Scanner *scanner = (Scanner *)payload;
-    return serialize(scanner, buffer);
+unsigned tree_sitter_org_external_scanner_serialize(void *payload, char *buffer) {
+    return payload == NULL ? 0 : serialize((const Scanner *)payload, buffer);
 }
 
-void tree_sitter_org_external_scanner_deserialize(void *payload,
-                                                  const char *buffer,
-                                                  unsigned length) {
-    Scanner *scanner = (Scanner *)payload;
-    deserialize(scanner, buffer, length);
+void tree_sitter_org_external_scanner_deserialize(void *payload, const char *buffer, unsigned length) {
+    if (payload != NULL) {
+        deserialize((Scanner *)payload, buffer, length);
+    }
 }
 
 void tree_sitter_org_external_scanner_destroy(void *payload) {
-    Scanner *scanner = (Scanner *)payload;
-    VEC_FREE(scanner->indent_length_stack);
-    VEC_FREE(scanner->bullet_stack);
-    VEC_FREE(scanner->section_stack);
-    free(scanner->indent_length_stack);
-    free(scanner->bullet_stack);
-    free(scanner->section_stack);
-    free(scanner);
+    free(payload);
 }
