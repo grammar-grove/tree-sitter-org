@@ -1,0 +1,8 @@
+| =1+2 |
+# ^ OrgCellFormula
+
+| 12 |
+# ^ OrgCellNumber
+
+| 3.5 |
+# ^ OrgCellNumber

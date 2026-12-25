@@ -72,7 +72,7 @@
 (hr) @OrgTableHorizontalRuler
 
 ; Can do all sorts of fun highlighting here..
-(cell (contents . (expr "=")) @OrgCellFormula (#match? @OrgCellFormula "^\d+([.,]\d+)*$"))
+(cell (contents . (expr "=")) @OrgCellFormula)
 
 ; Dollars, floats, etc. Strings.. all options to play with
-(cell (contents . (expr "num") @OrgCellNumber (#match? @OrgCellNumber "^\d+([.,]\d+)*$") .))
+(cell (contents . (expr "num") @OrgCellNumber (#match? @OrgCellNumber "^\\d+([.,]\\d+)*$") .))
