@@ -1,0 +1,108 @@
+================================================================================
+Directives after a paragraph without a blank line
+================================================================================
+Some text.
+#+findex: org-date
+#+findex: org-block
+
+More text.
+A line of it.
+#+call: f()
+call_g()
+#+a: b
+
+--------------------------------------------------------------------------------
+
+(document
+  (body
+    (paragraph
+      (expr)
+      (expr))
+    (directive
+      (expr)
+      (value
+        (expr)))
+    (directive
+      (expr)
+      (value
+        (expr)))
+    (paragraph
+      (expr)
+      (expr)
+      (expr)
+      (expr)
+      (expr)
+      (expr))
+    (paragraph
+      (directive
+        (expr)
+        (value
+          (expr)))
+      (expr))
+    (directive
+      (expr)
+      (value
+        (expr)))))
+
+================================================================================
+Directives before a comment stand alone
+================================================================================
+#+a: b
+# a comment
+#+c: d
+
+--------------------------------------------------------------------------------
+
+(document
+  (body
+    (directive
+      (expr)
+      (value
+        (expr)))
+    (comment
+      (expr)
+      (expr))
+    (directive
+      (expr)
+      (value
+        (expr)))))
+
+================================================================================
+A line of stars alone is text
+================================================================================
+* headline
+*
+**
+
+--------------------------------------------------------------------------------
+
+(document
+  (section
+    (headline
+      (stars)
+      (item
+        (expr)))
+    (body
+      (paragraph
+        (expr)
+        (expr)))))
+
+================================================================================
+LaTeX environment with text on its opening line
+================================================================================
+\begin{equation} \label{eq:1}
+e^x = 4
+\end{equation}
+
+--------------------------------------------------------------------------------
+
+(document
+  (body
+    (latex_env
+      (name)
+      (contents
+        (expr)
+        (expr)
+        (expr)
+        (expr))
+      (name))))

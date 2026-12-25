@@ -246,13 +246,15 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
             skip(lexer);
         }
 
-        if (valid_symbols[SECTIONEND] && iswspace(lexer->lookahead) &&
+        // A headline has a space or a tab after its stars; `*` alone on a line is text.
+        bool spaced = lexer->lookahead == ' ' || lexer->lookahead == '\t';
+        if (valid_symbols[SECTIONEND] && spaced &&
             stars <= scanner->stars[scanner->section_count]) {
             scanner->section_count--;
             lexer->result_symbol = SECTIONEND;
             return true;
         }
-        if (valid_symbols[HLSTARS] && iswspace(lexer->lookahead) && scanner->section_count < MAX_SECTIONS) {
+        if (valid_symbols[HLSTARS] && spaced && scanner->section_count < MAX_SECTIONS) {
             scanner->stars[++scanner->section_count] = stars;
             lexer->result_symbol = HLSTARS;
             return true;

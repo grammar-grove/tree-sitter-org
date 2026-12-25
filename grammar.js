@@ -66,6 +66,11 @@ const org_grammar = {
     // Is the ':' continued multiline text or is it a drawer?
     [$.paragraph],
     [$.fndef],
+
+    // paragraph  •  '#+'  …
+    // Does the directive belong to the next paragraph or element, or stand alone?
+    [$._paragraphs],
+    [$._directive_paragraph],
     // ':'  'str'  …
     // Continue the conflict from above
     [$.expr, $.drawer],
@@ -87,14 +92,27 @@ const org_grammar = {
         seq(
           repeat($._nl),
           repeat1(
-            seq(choice(seq($._multis, $._nl), seq(optional(choice($.paragraph, $.fndef)), $._element)), repeat($._nl)),
+            seq(
+              choice(
+                seq($._multis, $._nl),
+                seq(optional($._paragraphs), $._element),
+                // A comment takes no directives, so those before it stand alone.
+                seq(optional($._paragraphs), $._directive_list, $.comment),
+              ),
+              repeat($._nl),
+            ),
           ),
           optional($._multis),
         ),
       ),
 
-    // Can't have multiple in a row
-    _multis: ($) => choice($.paragraph, $._directive_list, $.fndef),
+    // Can't have multiple in a row, except where a directive ends one and starts the next
+    _multis: ($) => choice($._directive_list, seq($._paragraphs, optional($._directive_list))),
+
+    _paragraphs: ($) => seq(choice($.paragraph, $.fndef), repeat(alias($._directive_paragraph, $.paragraph))),
+
+    // Preferred only when what follows the directive is not an element.
+    _directive_paragraph: ($) => prec.dynamic(-1, seq($._directive_list, $._multiline_text)),
 
     _element: ($) =>
       choice(
@@ -307,8 +325,11 @@ const org_grammar = {
             caseInsensitive("\\begin{"),
             field("name", alias(/[\p{L}\p{N}*]+/, $.name)),
             token.immediate("}"),
-            $._nl,
-            optional(field("contents", $.contents)),
+            choice(
+              seq($._nl, optional(field("contents", $.contents))),
+              // Text after the opening, such as `\label{eq:1}`, starts the contents.
+              field("contents", alias($._opening_line_contents, $.contents)),
+            ),
             caseInsensitive("\\end{"),
             alias(/[\p{L}\p{N}*]+/, $.name),
             token.immediate("}"),
@@ -326,6 +347,8 @@ const org_grammar = {
         ),
         $._eol,
       ),
+
+    _opening_line_contents: ($) => seq($._expr_line, repeat1($._nl), repeat(seq($._expr_line, repeat1($._nl)))),
 
     contents: ($) => seq(optional($._expr_line), repeat1($._nl), repeat(seq($._expr_line, repeat1($._nl)))),
 

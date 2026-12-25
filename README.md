@@ -18,6 +18,15 @@ pins it by commit. Versions are GitHub tags and releases; it is not published to
 
 Up to 200 nested lists and 200 nested headlines are recognized; deeper markers parse as text.
 
+## Limitations
+
+These are errors, although Org reads them as text or nests them, because the grammar matches block and drawer
+delimiters by token and not by name:
+
+- A `#+begin_` or `:NAME:` line without its end, or a `#+end_` line without its beginning.
+- A block holding the `#+end_` of another block, such as `#+END_SRC` inside an example block.
+- A line starting with `#+` that is not a keyword (`#+` alone, or a name without a colon).
+
 ## Develop
 
 Install [mise](https://mise.jdx.dev) and a C compiler, then:
