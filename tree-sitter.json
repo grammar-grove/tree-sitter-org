@@ -13,7 +13,7 @@
     }
   ],
   "metadata": {
-    "version": "1.4.0",
+    "version": "0.1.0",
     "license": "MIT",
     "description": "Org grammar for tree-sitter",
     "authors": [
